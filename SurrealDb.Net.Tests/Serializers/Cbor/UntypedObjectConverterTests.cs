@@ -118,6 +118,18 @@ public class UntypedObjectConverterTests : BaseCborConverterTests
     }
 
     [Test]
+    public void SerializeRecordIdHashSetAsSet()
+    {
+        var recordIds = new HashSet<RecordId> { RecordId.From("user", 1) };
+
+        var result = SerializeAsObjectHexa(recordIds);
+
+        // 56([8(["user", 1])])
+        result.Should().Be("d83881c882647573657201");
+        result.Should().Be(SerializeAsHexa(recordIds));
+    }
+
+    [Test]
     public void SerializeObjectArray()
     {
         object?[] value = ["a", 1, null];

@@ -19,7 +19,7 @@ namespace SurrealDb.Net.Internals.Cbor.Converters;
 /// <see cref="int"/>, is written by the <see cref="RecordId"/> converter;</item>
 /// <item>a string-keyed dictionary of objects, such as query variables, is written as a map;</item>
 /// <item>a collection of record ids, such as the <c>in</c> and <c>out</c> of <c>relate</c>,
-/// is written as an array.</item>
+/// is written as an array, or as a set when it is a <see cref="HashSet{T}"/>.</item>
 /// </list>
 /// </remarks>
 internal sealed class UntypedObjectConverter : CborConverterBase<object?>
@@ -88,6 +88,13 @@ internal sealed class UntypedObjectConverter : CborConverterBase<object?>
     private void WriteRecordIds(ref CborWriter writer, IEnumerable<RecordId> recordIds)
     {
         var items = recordIds as IReadOnlyCollection<RecordId> ?? recordIds.ToArray();
+
+        // A HashSet is sent as a SurrealDB set, as HashSetConverter writes it
+        var type = recordIds.GetType();
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(HashSet<>))
+        {
+            writer.WriteSemanticTag(CborTagConstants.TAG_SET);
+        }
 
         writer.WriteBeginArray(items.Count);
 
