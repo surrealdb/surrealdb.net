@@ -587,7 +587,10 @@ internal sealed class SurrealDbWsEngine : ISurrealDbEngine
                 // 💡 The state is restored once the reconnection is notified
                 await _wsClient.ReconnectOrFail().ConfigureAwait(false);
             }
-            else
+
+            // 💡 The websocket client stops itself a moment after it reports a lost connection.
+            // A reconnection asked in between does nothing, so the client is started here
+            if (!_wsClient.IsStarted)
             {
                 await _wsClient.StartOrFail().ConfigureAwait(false);
                 await ApplyReconnectConfigurationAsync(cancellationToken).ConfigureAwait(false);
