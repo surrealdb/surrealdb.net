@@ -71,7 +71,7 @@ public abstract partial class BaseSurrealDbClient : ISurrealDbClient
         string? ns;
         string? db;
         IAuth? auth;
-        Action<CborOptions>? configureCborOptions;
+        CborOptions cborOptions;
         HttpClientWrapper httpClientWrapper;
 
         switch (Engine)
@@ -91,7 +91,8 @@ public abstract partial class BaseSurrealDbClient : ISurrealDbClient
                     ns = session.Ns;
                     db = session.Db;
                     auth = session.Auth;
-                    configureCborOptions = httpEngine._configureCborOptions;
+                    // 💡 Export and import are sent as plain CBOR
+                    cborOptions = httpEngine.GetCborOptions(false);
                     httpClientWrapper = httpEngine.CreateEndpointHttpClientWrapper();
                 }
                 break;
@@ -110,7 +111,8 @@ public abstract partial class BaseSurrealDbClient : ISurrealDbClient
                     ns = session.Ns;
                     db = session.Db;
                     auth = session.Auth;
-                    configureCborOptions = wsEngine._configureCborOptions;
+                    // 💡 Export and import are sent as plain CBOR
+                    cborOptions = wsEngine.GetCborOptions(false);
                     httpClientWrapper = new HttpClientWrapper(SharedHttpClient.Instance, false);
                 }
                 break;
@@ -127,13 +129,6 @@ public abstract partial class BaseSurrealDbClient : ISurrealDbClient
             throw new SurrealDbExportException("Database should be provided to export data.");
         }
 
-        return new CommonHttpWrapper(
-            httpClientWrapper,
-            version,
-            ns!,
-            db!,
-            auth,
-            configureCborOptions
-        );
+        return new CommonHttpWrapper(httpClientWrapper, version, ns!, db!, auth, cborOptions);
     }
 }

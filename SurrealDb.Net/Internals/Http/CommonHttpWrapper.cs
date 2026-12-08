@@ -10,7 +10,7 @@ internal sealed record CommonHttpWrapper(
     string Ns,
     string Db,
     IAuth? Auth,
-    Action<CborOptions>? ConfigureCborOptions
+    CborOptions CborOptions
 ) : IDisposable
 {
     public HttpClient HttpClient => HttpClientWrapper.Instance;

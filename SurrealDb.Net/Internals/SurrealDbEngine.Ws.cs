@@ -48,7 +48,16 @@ internal sealed class SurrealDbWsEngine : ISurrealDbEngine
     private static readonly ConcurrentDictionary<string, SurrealDbWsEngine> _wsEngines = new();
 
     internal SemVersion? _version { get; private set; }
-    internal Action<CborOptions>? _configureCborOptions { get; }
+
+    /// <summary>
+    /// The CBOR options of this engine, built once per wire format so that converters (including those
+    /// registered by a user-provided <c>CborSerializerContext</c>) are not rebuilt for every request.
+    /// </summary>
+    private readonly Lazy<CborOptions> _cborOptions;
+
+    // shortcut: a converter that StaticConverterRegistrations adds before the first answer of a 4.x server
+    // is only in the plain CBOR set, replay it on the cbor.2 set when Native AOT must cover that first request
+    private readonly Lazy<CborOptions> _cbor2Options;
 
 #if DEBUG
     public string Id => _id;
@@ -179,7 +188,12 @@ internal sealed class SurrealDbWsEngine : ISurrealDbEngine
         _id = id;
         _statusTracker = new(this);
         _parameters = parameters;
-        _configureCborOptions = configureCborOptions;
+        _cborOptions = new(
+            () => SurrealDbCborOptions.GetCborSerializerOptions(configureCborOptions, false)
+        );
+        _cbor2Options = new(
+            () => SurrealDbCborOptions.GetCborSerializerOptions(configureCborOptions, true)
+        );
         _surrealDbLoggerFactory = surrealDbLoggerFactory;
         _sessionizer = sessionizer;
 
@@ -1283,6 +1297,8 @@ internal sealed class SurrealDbWsEngine : ISurrealDbEngine
     )
         where T : class
     {
+        StaticConverterRegistrations.EnsureJsonPatchDocument<T>(GetCborOptions());
+
         var dbResponse = await SendRequestAsync(
                 "patch",
                 [recordId, patches],
@@ -1304,6 +1320,8 @@ internal sealed class SurrealDbWsEngine : ISurrealDbEngine
     )
         where T : class
     {
+        StaticConverterRegistrations.EnsureJsonPatchDocument<T>(GetCborOptions());
+
         var dbResponse = await SendRequestAsync(
                 "patch",
                 [recordId, patches],
@@ -1325,6 +1343,8 @@ internal sealed class SurrealDbWsEngine : ISurrealDbEngine
     )
         where T : class
     {
+        StaticConverterRegistrations.EnsureJsonPatchDocument<T>(GetCborOptions());
+
         var dbResponse = await SendRequestAsync(
                 "patch",
                 [table, patches],
@@ -1865,6 +1885,8 @@ internal sealed class SurrealDbWsEngine : ISurrealDbEngine
         CancellationToken cancellationToken
     )
     {
+        StaticConverterRegistrations.EnsureRecordIdRange<TStart, TEnd>(GetCborOptions());
+
         await EnsureVersionIsSetAsync(cancellationToken).ConfigureAwait(false);
 
         if (_version is null || _version.Major < 2)
@@ -2493,9 +2515,17 @@ internal sealed class SurrealDbWsEngine : ISurrealDbEngine
     /// </summary>
     internal bool IsCbor2 => _wsClient.NativeClient?.SubProtocol == SerializationConstants.CBOR2;
 
-    private CborOptions GetCborOptions()
+    /// <summary>
+    /// The CBOR options of the current connection, built once per wire format.
+    /// </summary>
+    internal CborOptions GetCborOptions()
     {
-        return SurrealDbCborOptions.GetCborSerializerOptions(_configureCborOptions, IsCbor2);
+        return GetCborOptions(IsCbor2);
+    }
+
+    internal CborOptions GetCborOptions(bool cbor2)
+    {
+        return cbor2 ? _cbor2Options.Value : _cborOptions.Value;
     }
 
     /// <summary>

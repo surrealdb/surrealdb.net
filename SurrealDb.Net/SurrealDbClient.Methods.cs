@@ -142,7 +142,7 @@ public abstract partial class BaseSurrealDbClient
             .ConfigureAwait(false);
 
         using var httpContent = SurrealDbHttpEngine.CreateBodyContent(
-            wrapper.ConfigureCborOptions,
+            wrapper.CborOptions,
             options ?? new(),
             null
         );
@@ -200,11 +200,7 @@ public abstract partial class BaseSurrealDbClient
             .ConfigureAwait(false);
 
         await ImportResponseReader
-            .EnsureSuccessAsync(
-                response,
-                SurrealDbCborOptions.GetCborSerializerOptions(wrapper.ConfigureCborOptions),
-                cancellationToken
-            )
+            .EnsureSuccessAsync(response, wrapper.CborOptions, cancellationToken)
             .ConfigureAwait(false);
     }
 

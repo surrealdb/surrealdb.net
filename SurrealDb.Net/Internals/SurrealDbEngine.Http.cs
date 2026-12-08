@@ -45,7 +45,21 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
         "Transactions are not supported over HTTP. Use a WebSocket connection (ws:// or wss://) to run interactive transactions.";
 
     internal SemVersion? _version { get; private set; }
-    internal Action<CborOptions>? _configureCborOptions { get; }
+
+    /// <summary>
+    /// The CBOR options of this engine, built once per wire format so that converters (including those
+    /// registered by a user-provided <c>CborSerializerContext</c>) are not rebuilt for every request.
+    /// </summary>
+    private readonly Lazy<CborOptions> _cborOptions;
+
+    // shortcut: a converter that StaticConverterRegistrations adds before the first answer of a 4.x server
+    // is only in the plain CBOR set, replay it on the cbor.2 set when Native AOT must cover that first request
+    private readonly Lazy<CborOptions> _cbor2Options;
+
+    /// <summary>
+    /// The CBOR options of the wire format the server last answered in.
+    /// </summary>
+    internal CborOptions CborOptions => GetCborOptions(_cbor2);
 
     private int _pendingRequests;
     private volatile bool _cbor2;
@@ -89,7 +103,12 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
         _statusTracker = new(this);
         _parameters = parameters;
         _httpClientFactory = httpClientFactory;
-        _configureCborOptions = configureCborOptions;
+        _cborOptions = new(
+            () => SurrealDbCborOptions.GetCborSerializerOptions(configureCborOptions, false)
+        );
+        _cbor2Options = new(
+            () => SurrealDbCborOptions.GetCborSerializerOptions(configureCborOptions, true)
+        );
         _surrealDbLoggerFactory = surrealDbLoggerFactory;
         _sessionizer = sessionizer;
 
@@ -359,7 +378,7 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
     {
         using var wrapper = CreateEndpointHttpClientWrapper();
         using var body = CreateBodyContent(
-            _configureCborOptions,
+            GetCborOptions(false),
             new SurrealDbHttpRequest { Method = "ping" },
             null
         );
@@ -606,6 +625,8 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
     )
         where T : class
     {
+        StaticConverterRegistrations.EnsureJsonPatchDocument<T>(CborOptions);
+
         var request = new SurrealDbHttpRequest
         {
             Method = "patch",
@@ -626,6 +647,8 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
     )
         where T : class
     {
+        StaticConverterRegistrations.EnsureJsonPatchDocument<T>(CborOptions);
+
         var request = new SurrealDbHttpRequest
         {
             Method = "patch",
@@ -646,6 +669,8 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
     )
         where T : class
     {
+        StaticConverterRegistrations.EnsureJsonPatchDocument<T>(CborOptions);
+
         var request = new SurrealDbHttpRequest { Method = "patch", Parameters = [table, patches] };
 
         var dbResponse = await ExecuteRequestAsync(request, sessionId, cancellationToken)
@@ -845,6 +870,8 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
         CancellationToken cancellationToken
     )
     {
+        StaticConverterRegistrations.EnsureRecordIdRange<TStart, TEnd>(CborOptions);
+
         await EnsureVersionIsSetAsync(cancellationToken).ConfigureAwait(false);
 
         if (_version is null || _version.Major < 2)
@@ -893,9 +920,7 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
 
         EnsuresFirstResultOk(dbResponse);
 
-        SessionInfos
-            .Get(sessionId)
-            ?.Set(key, value, GetCborSerializerOptions(_configureCborOptions, _cbor2));
+        SessionInfos.Get(sessionId)?.Set(key, value, CborOptions);
 
         static bool ShouldEscapeString(string str)
         {
@@ -1301,12 +1326,9 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
         return version;
     }
 
-    private static CborOptions GetCborSerializerOptions(
-        Action<CborOptions>? configureCborOptions,
-        bool cbor2
-    )
+    internal CborOptions GetCborOptions(bool cbor2)
     {
-        return SurrealDbCborOptions.GetCborSerializerOptions(configureCborOptions, cbor2);
+        return cbor2 ? _cbor2Options.Value : _cborOptions.Value;
     }
 
     private static bool IsCbor2MediaType(MediaTypeHeaderValue? contentType)
@@ -1526,18 +1548,14 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
     // 💡 With cbor2, send the body as application/cbor; v=2, which only a server that has answered
     // in it accepts.
     internal static HttpContent CreateBodyContent<T>(
-        Action<CborOptions>? configureCborOptions,
+        CborOptions cborOptions,
         T data,
         ISurrealDbLoggerFactory? surrealDbLoggerFactory,
         bool cbor2 = false
     )
     {
         var writer = new ArrayBufferWriter<byte>();
-        CborSerializer.Serialize(
-            data,
-            writer,
-            GetCborSerializerOptions(configureCborOptions, cbor2)
-        );
+        CborSerializer.Serialize(data, writer, cborOptions);
         var payload = writer.WrittenSpan.ToArray();
 
         if (surrealDbLoggerFactory?.Serialization?.IsEnabled(LogLevel.Debug) == true)
@@ -1624,11 +1642,13 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
         await CreateDeferredSessionInfoAsync(sessionId).ConfigureAwait(false);
 
         using var wrapper = CreateEndpointHttpClientWrapper();
+        // 💡 Read once, so that the options and the media type agree
+        bool sendCbor2 = _cbor2;
         using var body = CreateBodyContent(
-            _configureCborOptions,
+            GetCborOptions(sendCbor2),
             request,
             _surrealDbLoggerFactory,
-            _cbor2
+            sendCbor2
         );
         if (authOverride is null && !_methodsWithoutAuthRenewal.Contains(request.Method))
         {
@@ -1709,7 +1729,7 @@ internal class SurrealDbHttpEngine : ISurrealDbEngine
             _cbor2 = cbor2;
         }
 
-        var cborSerializerOptions = GetCborSerializerOptions(_configureCborOptions, cbor2);
+        var cborSerializerOptions = GetCborOptions(cbor2);
 
         if (_surrealDbLoggerFactory?.Serialization?.IsEnabled(LogLevel.Debug) == true)
         {
