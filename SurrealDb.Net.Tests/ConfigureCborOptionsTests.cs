@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using SurrealDb.Net.Internals;
 
 namespace SurrealDb.Net.Tests;
 
@@ -19,6 +20,10 @@ public class ConfigureCborOptionsTests
         await client.Version();
         await client.Health();
 
-        configureCount.Should().Be(1);
+        // 💡 Once per wire format. Over HTTP, a 4.x server moves the client from CBOR to cbor.2 after its first answer
+        var version = await SurrealDbClientGenerator.GetSurrealTestVersion(connectionString);
+        bool usesBothFormats = client.Engine is SurrealDbHttpEngine && version.Major >= 4;
+
+        configureCount.Should().Be(usesBothFormats ? 2 : 1);
     }
 }

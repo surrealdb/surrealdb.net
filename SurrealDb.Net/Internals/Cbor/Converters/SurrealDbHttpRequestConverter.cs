@@ -13,15 +13,12 @@ internal sealed class SurrealDbHttpRequestConverter : CborConverterBase<SurrealD
 {
     private const string MethodPropertyName = "method";
     private const string ParamsPropertyName = "params";
-    private const string SessionPropertyName = "session";
 
     private readonly ICborConverter<object?> _parameterConverter;
-    private readonly ICborConverter<Guid> _guidConverter;
 
     public SurrealDbHttpRequestConverter(CborOptions options)
     {
         _parameterConverter = options.Registry.ConverterRegistry.Lookup<object?>();
-        _guidConverter = options.Registry.ConverterRegistry.Lookup<Guid>();
     }
 
     public override SurrealDbHttpRequest Read(ref CborReader reader)
@@ -37,7 +34,7 @@ internal sealed class SurrealDbHttpRequestConverter : CborConverterBase<SurrealD
             return;
         }
 
-        int size = 1 + (value.Parameters is null ? 0 : 1) + (value.SessionId.HasValue ? 1 : 0);
+        int size = 1 + (value.Parameters is null ? 0 : 1);
 
         writer.WriteBeginMap(size);
 
@@ -48,12 +45,6 @@ internal sealed class SurrealDbHttpRequestConverter : CborConverterBase<SurrealD
         {
             writer.WriteString(ParamsPropertyName);
             RpcParametersWriter.Write(ref writer, value.Parameters, _parameterConverter);
-        }
-
-        if (value.SessionId.HasValue)
-        {
-            writer.WriteString(SessionPropertyName);
-            _guidConverter.Write(ref writer, value.SessionId.Value);
         }
     }
 }

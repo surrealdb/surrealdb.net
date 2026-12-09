@@ -34,7 +34,6 @@ public class SurrealDbHttpRequestConverterTests : BaseCborConverterTests
         {
             Method = "upsert",
             Parameters = [RecordId.From("post", 1), new RootAuth { Username = "root" }],
-            SessionId = new Guid("7a5fd2a1-6a28-4b47-9b1e-35d7e9c6c0b6"),
         };
 
         var result = SerializeAsHexa(value);
