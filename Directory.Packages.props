@@ -32,11 +32,14 @@
     <PackageVersion Include="System.Interactive.Async" Version="7.0.1" />
     <PackageVersion Include="System.Linq.Async" Version="7.0.1" />
     <PackageVersion Include="System.Linq.AsyncEnumerable" Version="10.0.7" />
+    <!-- Pins the transitive version to one without GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89. -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="SystemTextJsonPatch" Version="5.0.0" />
     <PackageVersion Include="Testcontainers" Version="4.16.0" />
     <PackageVersion Include="TUnit" Version="1.43.41" />
     <PackageVersion Include="Ulid" Version="1.4.1" />
     <PackageVersion Include="Verify.TUnit" Version="31.16.3" />
     <PackageVersion Include="Websocket.Client" Version="5.3.0" />
+    <PackageVersion Include="YamlDotNet" Version="16.3.0" />
   </ItemGroup>
 </Project>
