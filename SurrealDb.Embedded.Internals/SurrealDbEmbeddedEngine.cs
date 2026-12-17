@@ -48,7 +48,7 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
 
     private readonly int _id;
 
-    private bool _isConnected;
+    private volatile bool _isConnected;
     private bool _isInitialized;
 
 #if DEBUG
@@ -258,10 +258,15 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
             var taskCompletionSource = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );
-
+            await using var cancelRegistration = cancellationToken.Register(() =>
+            {
+                taskCompletionSource.TrySetCanceled();
+            });
             Action<ByteBuffer> success = (_) =>
             {
-                taskCompletionSource.SetResult(true);
+                // 💡 The native connect completes even when abandoned: the next Connect must reuse that engine
+                _isConnected = true;
+                taskCompletionSource.TrySetResult(true);
             };
             Action<ByteBuffer> fail = (byteBuffer) =>
             {
@@ -273,11 +278,18 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
                     );
                 }
 
-                string error = CborSerializer.Deserialize<string>(
-                    byteBuffer.AsReadOnly(),
-                    GetCborOptions()
-                );
-                taskCompletionSource.SetException(new SurrealDbEmbeddedException(error));
+                try
+                {
+                    string error = CborSerializer.Deserialize<string>(
+                        byteBuffer.AsReadOnly(),
+                        GetCborOptions()
+                    );
+                    taskCompletionSource.TrySetException(new SurrealDbEmbeddedException(error));
+                }
+                catch (Exception e)
+                {
+                    taskCompletionSource.TrySetException(e);
+                }
             };
 
             var successHandle = GCHandle.Alloc(success);
@@ -331,8 +343,6 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
                 _statusTracker.Set(ConnectionStatus.Disconnected, ex);
                 throw;
             }
-
-            _isConnected = true;
         }
 
         try
@@ -494,7 +504,8 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
 
     public async Task<string> Export(ExportOptions? options, CancellationToken cancellationToken)
     {
-        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        TimeSpan requestTimeout = _parameters?.RequestTimeout ?? TimeSpan.FromSeconds(30);
+        using var timeoutCts = new CancellationTokenSource(requestTimeout);
         await using var registration = cancellationToken.Register(timeoutCts.Cancel);
 
         await using var stream = MemoryStreamProvider.MemoryStreamManager.GetStream();
@@ -530,7 +541,7 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
         var taskCompletionSource = new TaskCompletionSource<string>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
-        timeoutCts.Token.Register(() =>
+        await using var cancelRegistration = timeoutCts.Token.Register(() =>
         {
             taskCompletionSource.TrySetCanceled();
         });
@@ -549,11 +560,11 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
                     byteBuffer.AsReadOnly(),
                     GetCborOptions()
                 );
-                taskCompletionSource.SetResult(result!);
+                taskCompletionSource.TrySetResult(result!);
             }
             catch (Exception e)
             {
-                taskCompletionSource.SetException(e);
+                taskCompletionSource.TrySetException(e);
             }
         };
         Action<ByteBuffer> fail = (byteBuffer) =>
@@ -564,11 +575,18 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
                 _surrealDbLoggerFactory?.Serialization?.LogSerializationDataDeserialized(cborData);
             }
 
-            string error = CborSerializer.Deserialize<string>(
-                byteBuffer.AsReadOnly(),
-                GetCborOptions()
-            );
-            taskCompletionSource.SetException(new SurrealDbEmbeddedException(error));
+            try
+            {
+                string error = CborSerializer.Deserialize<string>(
+                    byteBuffer.AsReadOnly(),
+                    GetCborOptions()
+                );
+                taskCompletionSource.TrySetException(new SurrealDbEmbeddedException(error));
+            }
+            catch (Exception e)
+            {
+                taskCompletionSource.TrySetException(e);
+            }
         };
 
         var successHandle = GCHandle.Alloc(success);
@@ -633,13 +651,14 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
 
     public async Task Import(string input, CancellationToken cancellationToken)
     {
-        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        TimeSpan requestTimeout = _parameters?.RequestTimeout ?? TimeSpan.FromSeconds(30);
+        using var timeoutCts = new CancellationTokenSource(requestTimeout);
         await using var registration = cancellationToken.Register(timeoutCts.Cancel);
 
         var taskCompletionSource = new TaskCompletionSource<Unit>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
-        timeoutCts.Token.Register(() =>
+        await using var cancelRegistration = timeoutCts.Token.Register(() =>
         {
             taskCompletionSource.TrySetCanceled();
         });
@@ -648,11 +667,11 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
         {
             try
             {
-                taskCompletionSource.SetResult(default);
+                taskCompletionSource.TrySetResult(default);
             }
             catch (Exception e)
             {
-                taskCompletionSource.SetException(e);
+                taskCompletionSource.TrySetException(e);
             }
         };
         Action<ByteBuffer> fail = (byteBuffer) =>
@@ -663,11 +682,18 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
                 _surrealDbLoggerFactory?.Serialization?.LogSerializationDataDeserialized(cborData);
             }
 
-            string error = CborSerializer.Deserialize<string>(
-                byteBuffer.AsReadOnly(),
-                GetCborOptions()
-            );
-            taskCompletionSource.SetException(new SurrealDbEmbeddedException(error));
+            try
+            {
+                string error = CborSerializer.Deserialize<string>(
+                    byteBuffer.AsReadOnly(),
+                    GetCborOptions()
+                );
+                taskCompletionSource.TrySetException(new SurrealDbEmbeddedException(error));
+            }
+            catch (Exception e)
+            {
+                taskCompletionSource.TrySetException(e);
+            }
         };
 
         var successHandle = GCHandle.Alloc(success);
@@ -1699,7 +1725,8 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
     {
         long executionStartTime = Stopwatch.GetTimestamp();
 
-        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        TimeSpan requestTimeout = _parameters?.RequestTimeout ?? TimeSpan.FromSeconds(30);
+        using var timeoutCts = new CancellationTokenSource(requestTimeout);
         await using var registration = cancellationToken.Register(timeoutCts.Cancel);
 
         bool requireInitialized = method != Method.Use;
@@ -1775,7 +1802,7 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
         var taskCompletionSource = new TaskCompletionSource<T>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
-        timeoutCts.Token.Register(() =>
+        await using var cancelRegistration = timeoutCts.Token.Register(() =>
         {
             taskCompletionSource.TrySetCanceled();
         });
@@ -1800,16 +1827,16 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
                         byteBuffer.AsReadOnly(),
                         GetCborOptions()
                     );
-                    taskCompletionSource.SetResult(result!);
+                    taskCompletionSource.TrySetResult(result!);
                 }
                 catch (Exception e)
                 {
-                    taskCompletionSource.SetException(e);
+                    taskCompletionSource.TrySetException(e);
                 }
             }
             else
             {
-                taskCompletionSource.SetResult(default!);
+                taskCompletionSource.TrySetResult(default!);
             }
         };
         Action<ByteBuffer> fail = (byteBuffer) =>
@@ -1820,11 +1847,18 @@ internal sealed partial class SurrealDbEmbeddedEngine : ISurrealDbProviderEngine
                 _surrealDbLoggerFactory?.Serialization?.LogSerializationDataDeserialized(cborData);
             }
 
-            string error = CborSerializer.Deserialize<string>(
-                byteBuffer.AsReadOnly(),
-                GetCborOptions()
-            );
-            taskCompletionSource.SetException(new SurrealDbEmbeddedException(error));
+            try
+            {
+                string error = CborSerializer.Deserialize<string>(
+                    byteBuffer.AsReadOnly(),
+                    GetCborOptions()
+                );
+                taskCompletionSource.TrySetException(new SurrealDbEmbeddedException(error));
+            }
+            catch (Exception e)
+            {
+                taskCompletionSource.TrySetException(e);
+            }
         };
 
         var successHandle = GCHandle.Alloc(success);

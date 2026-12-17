@@ -67,7 +67,7 @@ public sealed class SurrealDbOptions
     public SurrealDbLoggingOptions Logging { get; set; } = new();
 
     /// <summary>
-    /// Timeout for websocket requests sent to SurrealDB.
+    /// Timeout for requests sent to SurrealDB (WebSocket and embedded engines).
     /// Defaults to 30 seconds when null.
     /// </summary>
     public TimeSpan? RequestTimeout { get; set; }
